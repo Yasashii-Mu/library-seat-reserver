@@ -7,7 +7,6 @@ import re
 import time
 
 import requests
-from urllib3.exceptions import InsecureRequestWarning
 
 
 class reserve:
@@ -43,7 +42,7 @@ class reserve:
         self._captcha_cache = None
         self._parameter_cache = {}
         self._first_submit_logged = False
-        requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
+        self._last_rejection_reason = None
 
     @staticmethod
     def _expired(deadline):
@@ -86,12 +85,12 @@ class reserve:
     def _get_submit_enc(self, roomid, day, deadline=None):
         try:
             resp = self.requests.get(
-                url=self.url_tpl.format(roomid, day), verify=False, timeout=self._timeout(deadline)
+                url=self.url_tpl.format(roomid, day), timeout=self._timeout(deadline)
             )
             resp.raise_for_status()
             content = resp.content.decode("utf-8")
         except (requests.RequestException, UnicodeDecodeError) as exc:
-            logging.warning("获取预约参数失败: %s", exc)
+            logging.warning("获取预约参数失败: %s", type(exc).__name__)
             return ""
         m = re.findall(r'id="submit_enc"\s+value="([^"]*)"', content)
         return m[0] if m else ""
@@ -100,12 +99,12 @@ class reserve:
         self.requests.headers = self.login_headers
         try:
             resp = self.requests.get(
-                url=self.login_page, verify=False, timeout=self.request_timeout
+                url=self.login_page, timeout=self.request_timeout
             )
             resp.raise_for_status()
             return True
         except requests.RequestException as exc:
-            logging.warning("打开登录页失败: %s", exc)
+            logging.warning("打开登录页失败: %s", type(exc).__name__)
             return False
 
     def login(self, username, password):
@@ -115,12 +114,12 @@ class reserve:
                 "refer": "http%3A%2F%2Freserve.chaoxing.com%2Ffront%2Fapps%2Fseatengine%2Fselect%3Fid%3D11229%26backLevel%3D2%26seatId%3D3727", "t": True}
         try:
             resp = self.requests.post(
-                url=self.login_url, params=parm, verify=False, timeout=self.request_timeout
+                url=self.login_url, params=parm, timeout=self.request_timeout
             )
             resp.raise_for_status()
             obj = resp.json()
         except (requests.RequestException, ValueError) as exc:
-            logging.warning("登录请求失败: %s", exc)
+            logging.warning("登录请求失败: %s", type(exc).__name__)
             return (False, "")
         if obj.get("status"):
             logging.info("Login OK")
@@ -141,7 +140,7 @@ class reserve:
             resp.raise_for_status()
             return json.loads(json.loads(resp.text.replace(cb + "(", "").replace(")", ""))["extraData"])["validate"]
         except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as exc:
-            logging.warning("滑块验证码识别失败: %s", exc)
+            logging.warning("滑块验证码识别失败: %s", type(exc).__name__)
             return ""
 
     def _get_slide_captcha_data(self, deadline=None):
@@ -224,7 +223,7 @@ class reserve:
                         self._first_submit_logged = True
                     sent_at = time.monotonic()
                     response = self.requests.post(
-                        self.submit_url, data=par, headers=base_headers, verify=False,
+                        self.submit_url, data=par, headers=base_headers,
                         timeout=timeout
                     )
                     response.raise_for_status()
@@ -234,7 +233,7 @@ class reserve:
                 except (requests.RequestException, ValueError) as exc:
                     # A timed-out request may already have consumed its captcha.
                     self._captcha_cache = None
-                    logging.warning("提交预约请求失败: %s", exc)
+                    logging.warning("提交预约请求失败: %s", type(exc).__name__)
                     self._retry_sleep(deadline)
                     continue
 
@@ -242,6 +241,10 @@ class reserve:
                     logging.info("预约成功，响应耗时 %.0f 毫秒", (time.monotonic() - sent_at) * 1000)
                     return True
                 msg = str(result.get("msg") or "")
+                reason = self.rejection_reason(msg)
+                if reason != self._last_rejection_reason:
+                    logging.info("预约未成功，原因分类: %s", reason)
+                    self._last_rejection_reason = reason
                 if "303" in msg:
                     self._captcha_cache = None
                     self._parameter_cache.pop(key, None)
@@ -251,6 +254,22 @@ class reserve:
                     self._parameter_cache.pop(key, None)
                 self._retry_sleep(deadline)
         return False
+
+    @staticmethod
+    def rejection_reason(message):
+        if any(word in message for word in ("303", "验证", "captcha")):
+            return "captcha_rejected"
+        if any(word in message for word in ("签名", "参数", "enc失效", "enc无效")):
+            return "parameters_rejected"
+        if any(word in message for word in ("未到", "未开放", "开放时间")):
+            return "not_open_yet"
+        if any(word in message for word in ("已预约", "重复预约", "已有预约")):
+            return "existing_reservation"
+        if any(word in message for word in ("占用", "被预约", "不可用", "冲突")):
+            return "seat_unavailable"
+        if any(word in message for word in ("权限", "无权", "登录")):
+            return "permission_or_login_required"
+        return "unclassified_server_rejection"
 
     def _retry_sleep(self, deadline):
         remaining = (deadline - datetime.datetime.now(datetime.timezone.utc)).total_seconds() if deadline else self.sleep_time

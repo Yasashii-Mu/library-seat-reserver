@@ -1,0 +1,100 @@
+name: Automatic reservation with waiting timers
+run-name: Seat timer | ${{ inputs.service_date }} | ${{ inputs.delay_environment }} | ${{ inputs.probe_mode && format('probe-{0}', inputs.probe_remaining) || 'live' }}
+on:
+  workflow_dispatch:
+    inputs:
+      service_date:
+        description: '北京时间执行日期 YYYY-MM-DD（预约次日座位）'
+        type: string
+        required: true
+      delay_environment:
+        description: 'Configured server-side wait timer'
+        type: choice
+        options: [timer-1m, timer-5m, timer-15m, timer-30m, timer-60m, timer-120m, timer-360m, timer-720m, timer-1380m]
+        default: timer-1m
+      probe_mode:
+        description: '仅验证自动接续和真实预热，禁止预约'
+        type: boolean
+        default: true
+      probe_remaining:
+        description: '验证轮数：1 或 2；正式运行忽略'
+        type: number
+        default: 1
+permissions:
+  contents: read
+jobs:
+  coordinate:
+    environment: ${{ inputs.delay_environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      ready: ${{ steps.coordinate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: coordinate
+        name: Enqueue the next timer before reservation work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_DATE: ${{ inputs.service_date }}
+          PROBE_MODE: ${{ inputs.probe_mode }}
+          PROBE_REMAINING: ${{ inputs.probe_remaining }}
+        run: python -m scripts.durable_scheduler coordinate
+  verify:
+    needs: coordinate
+    if: needs.coordinate.outputs.ready == 'true' && inputs.probe_mode == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Run schedule and safety tests
+        run: python -m unittest discover -s tests -v
+      - name: Verify live preparation with reservation writes blocked
+        env:
+          USERNAMES: ${{ secrets.USERNAMES }}
+          PASSWORDS: ${{ secrets.PASSWORDS }}
+        run: python -m scripts.readiness_check
+  reserve:
+    needs: coordinate
+    if: needs.coordinate.outputs.ready == 'true' && inputs.probe_mode == false
+    concurrency:
+      group: seat-reservation-${{ inputs.service_date }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: completed
+        name: Skip a service date already successfully completed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_DATE: ${{ inputs.service_date }}
+        run: python -m scripts.durable_scheduler check-completed
+      - if: steps.completed.outputs.completed != 'true'
+        run: python -m pip install -r requirements.txt
+      - if: steps.completed.outputs.completed != 'true'
+        name: Verify native image libraries
+        run: python -c "from utils.reserve import reserve; reserve.prepare_solver()"
+      - if: steps.completed.outputs.completed != 'true'
+        name: Check configuration and reserve at opening
+        env:
+          USERNAMES: ${{ secrets.USERNAMES }}
+          PASSWORDS: ${{ secrets.PASSWORDS }}
+        run: |
+          python main.py --action --check
+          python main.py --action

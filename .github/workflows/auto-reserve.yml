@@ -1,0 +1,55 @@
+name: auto_Reserve
+on:
+  schedule:
+    - cron: "50 3 * * *" # UTC 03:50 = 北京时间 11:50
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: '只检查配置，不登录或提交预约'
+        type: boolean
+        default: true
+      login_only:
+        description: '仅测试登录，不识别预约滑块、不提交预约'
+        type: boolean
+        default: false
+      readiness_only:
+        description: '验证实际登录和预热，禁止提交预约'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: library-reserve
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      USERNAMES: ${{ secrets.USERNAMES }}
+      PASSWORDS: ${{ secrets.PASSWORDS }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: install dependency
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Check image processing runtime
+        run: python -c "from utils.reserve import reserve; reserve.prepare_solver()"
+      - name: Test schedule and opening-time behavior
+        run: python -m unittest discover -s tests -v
+      - name: Check configuration
+        run: python main.py --action --check
+      - name: run script
+        if: github.event_name == 'schedule' || (inputs.check_only == false && inputs.login_only == false && inputs.readiness_only == false)
+        run: python main.py -m reserve --action
+      - name: Check login without reservation
+        if: github.event_name == 'workflow_dispatch' && inputs.login_only == true
+        run: python -m scripts.check_login
+      - name: Check live preparation without reservation
+        if: github.event_name == 'workflow_dispatch' && inputs.readiness_only == true
+        run: python -m scripts.readiness_check

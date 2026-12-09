@@ -48,6 +48,8 @@ class SafeDiagnostics(logging.Handler):
         # Do not emit original messages: failed login URLs may contain credentials.
         if record.args and isinstance(record.args, tuple) and isinstance(record.args[-1], Exception):
             self.diagnostics["last_error_type"] = type(record.args[-1]).__name__
+        elif record.msg in ("滑块验证码识别失败: %s", "获取预约参数失败: %s", "登录请求失败: %s", "打开登录页失败: %s") and record.args:
+            self.diagnostics["last_error_type"] = str(record.args[-1])
 
 
 def main():

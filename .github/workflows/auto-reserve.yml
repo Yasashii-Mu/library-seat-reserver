@@ -1,7 +1,5 @@
-name: auto_Reserve
+name: Manual reservation diagnostics
 on:
-  schedule:
-    - cron: "50 3 * * *" # UTC 03:50 = 北京时间 11:50
   workflow_dispatch:
     inputs:
       check_only:
@@ -45,7 +43,7 @@ jobs:
       - name: Check configuration
         run: python main.py --action --check
       - name: run script
-        if: github.event_name == 'schedule' || (inputs.check_only == false && inputs.login_only == false && inputs.readiness_only == false)
+        if: inputs.check_only == false && inputs.login_only == false && inputs.readiness_only == false
         run: python main.py -m reserve --action
       - name: Check login without reservation
         if: github.event_name == 'workflow_dispatch' && inputs.login_only == true

@@ -40,9 +40,9 @@ class OpeningTests(unittest.TestCase):
             self.assertTrue(main.main(user, action=True))
 
         recorded = dict(events)
-        self.assertEqual(recorded["login_page"], start - timedelta(seconds=30))
-        self.assertEqual(recorded["parameters"], start - timedelta(seconds=15))
-        self.assertEqual(recorded["captcha"], start - timedelta(seconds=8))
+        self.assertEqual(recorded["login_page"], start - timedelta(seconds=45))
+        self.assertEqual(recorded["parameters"], start - timedelta(seconds=25))
+        self.assertEqual(recorded["captcha"], start - timedelta(seconds=15))
         self.assertEqual(recorded["submit"], start)
         self.assertEqual(client.submit.call_args.kwargs["not_before"], start)
         self.assertEqual(str(client.submit.call_args.kwargs["target_day"]), "2026-12-10")

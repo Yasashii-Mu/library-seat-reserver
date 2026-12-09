@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from main import load_user, reservation_plan
+from main import CAPTCHA_LEAD_SECONDS, load_user, reservation_plan
 from utils.reserve import reserve
 
 
@@ -86,10 +86,12 @@ def main():
             if client._expired(deadline):
                 break
             started = time.monotonic()
-            ready = client.prewarm_captcha(deadline=deadline)
+            attempt_deadline = min(deadline, datetime.now(timezone.utc) + timedelta(seconds=CAPTCHA_LEAD_SECONDS))
+            ready = client.prewarm_captcha(deadline=attempt_deadline)
             print("CAPTCHA_ATTEMPT=" + str(attempt))
             print("CAPTCHA_READY=" + str(ready))
             print("CAPTCHA_PREPARATION_MS=" + str(round((time.monotonic() - started) * 1000)))
+            print("CAPTCHA_WARMUP_BUDGET_SECONDS=" + str(CAPTCHA_LEAD_SECONDS))
             if ready:
                 print("READINESS_RESULT=success")
                 print("RESERVATION_SUBMITTED=no")

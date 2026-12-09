@@ -14,9 +14,9 @@ ENDTIME = "12:01:00"
 ENABLE_SLIDER = True
 MAX_ATTEMPT = 100
 RESERVE_NEXT_DAY = True
-LOGIN_LEAD_SECONDS = 30
-PARAMETER_LEAD_SECONDS = 15
-CAPTCHA_LEAD_SECONDS = 8
+LOGIN_LEAD_SECONDS = 45
+PARAMETER_LEAD_SECONDS = 25
+CAPTCHA_LEAD_SECONDS = 15
 BEIJING = timezone(timedelta(hours=8))
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -124,8 +124,14 @@ def main(user, action=False):
     if beijing_now() < start:
         s.prewarm_parameters(user["roomid"], day, deadline=start)
     wait_until(start - timedelta(seconds=CAPTCHA_LEAD_SECONDS))
-    if ENABLE_SLIDER and beijing_now() < start:
-        s.prewarm_captcha(deadline=start)
+    for _ in range(3):
+        if not ENABLE_SLIDER or beijing_now() >= start:
+            break
+        if s.prewarm_captcha(deadline=start):
+            break
+        remaining = (start - beijing_now()).total_seconds()
+        if remaining > 0:
+            time.sleep(min(SLEEPTIME, remaining))
 
     logging.info("等待北京时间 %s 提交预约", STARTTIME)
     wait_until(start)

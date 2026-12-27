@@ -23,6 +23,31 @@ class ScheduleTests(unittest.TestCase):
                 self.assertEqual(day, trigger.date() + timedelta(days=1))
                 self.assertEqual(times, [start, "22:00"])
 
+    def test_date_times_apply_to_use_day_across_new_year(self):
+        trigger = datetime(2026, 12, 27, 12, tzinfo=main.BEIJING)
+        expected = [13, 8, 13, 13, 8, 12, 8, 13, 12, 8]
+        for offset, hour in enumerate(expected):
+            with self.subTest(offset=offset):
+                now = trigger + timedelta(days=offset)
+                day, times = main.reservation_plan(self.user, now)
+                self.assertEqual(day, now.date() + timedelta(days=1))
+                self.assertEqual(times, [f"{hour:02d}:00", "14:00" if offset == 9 else "22:00"])
+
+    def test_no_weekly_fallback_or_login_after_last_use(self):
+        now = datetime(2027, 1, 6, 12, tzinfo=main.BEIJING)
+        with patch.object(main, "beijing_now", return_value=now), patch.object(main, "reserve") as factory:
+            self.assertTrue(main.main(self.user, action=True))
+            factory.assert_not_called()
+        for offset in range(8):
+            self.assertIsNone(main.reservation_plan(self.user, now + timedelta(days=offset))[1])
+
+    def test_date_times_validation(self):
+        self.user.update(username="test", password="test")
+        for day, times in [("2027-02-30", ["08:00", "22:00"]), ("2027-01-07", ["08:00", "22:00"]),
+                           ("2027-01-06", ["14:00", "08:00"])]:
+            with self.subTest(day=day), self.assertRaises(ValueError):
+                main.load_user([dict(self.user, date_times={day: times})], False)
+
     def test_day_filter_applies_to_target_day(self):
         self.user["daysofweek"] = ["Thursday"]
         self.assertIsNotNone(main.reservation_plan(self.user, datetime(2026, 12, 9, tzinfo=main.BEIJING))[1])

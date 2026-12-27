@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 from utils import reserve, get_user_credentials
@@ -56,6 +56,10 @@ def validate_times(times):
 def reservation_plan(user, now=None):
     now = now or beijing_now()
     day = now.date() + timedelta(days=int(RESERVE_NEXT_DAY))
+    if "last_use_date" in user and day > date.fromisoformat(user["last_use_date"]):
+        return day, None
+    if day.isoformat() in user.get("date_times", {}):
+        return day, user["date_times"][day.isoformat()]
     weekday = WEEKDAYS[day.weekday()]
     if weekday not in user["daysofweek"]:
         return day, None
@@ -81,6 +85,15 @@ def load_user(users, action):
     if not isinstance(weekly_times, dict) or any(day not in WEEKDAYS for day in weekly_times):
         raise ValueError("weekly_times 必须为有效星期名称到时段的映射")
     for times in weekly_times.values():
+        validate_times(times)
+    last_day = date.fromisoformat(user["last_use_date"]) if "last_use_date" in user else None
+    date_times = user.get("date_times", {})
+    if not isinstance(date_times, dict):
+        raise ValueError("date_times 必须为使用日期到时段的映射")
+    for key, times in date_times.items():
+        day = date.fromisoformat(key)
+        if day.isoformat() != key or (last_day and day > last_day):
+            raise ValueError("date_times 必须使用 YYYY-MM-DD，且不得晚于最后用座日")
         validate_times(times)
 
     if not action:

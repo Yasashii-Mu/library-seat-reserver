@@ -6,6 +6,7 @@ import os
 import socket
 import time
 from datetime import date, datetime, time as wall_time, timedelta, timezone
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -22,17 +23,32 @@ def timer_for(day, now):
     return "timer-" + str(max(eligible)) + "m" if eligible else None
 
 
-def plan(day, now, probe=False, remaining=1):
+def last_service_date():
+    config = Path(__file__).resolve().parents[1] / "config.json"
+    user, = json.loads(config.read_text(encoding="utf-8-sig"))["reserve"]
+    if "last_use_date" in user:
+        return date.fromisoformat(user["last_use_date"]) - timedelta(days=1)
+    return None
+
+
+def plan(day, now, probe=False, remaining=1, last_service=None):
     if probe:
         if remaining not in (1, 2):
             raise ValueError("Probe must have one or two bounded cycles")
         return {"ready": True, "next": (day, "timer-1m", True, remaining - 1) if remaining > 1 else None, "state": "probe"}
+    finished = {"ready": False, "next": None, "state": "finished"}
+    if last_service and day > last_service:
+        return finished
     if day < now.date() or (day == now.date() and now.time() >= wall_time(12, 1)):
         following = now.date() + timedelta(days=1)
+        if last_service and following > last_service:
+            return finished
         return {"ready": False, "next": (following, timer_for(following, now) or "timer-1m", False, 1), "state": "missed_window"}
     delay = timer_for(day, now)
     if delay:
         return {"ready": False, "next": (day, delay, False, 1), "state": "deferred"}
+    if day == last_service:
+        return {"ready": True, "next": None, "state": "final"}
     following = day + timedelta(days=1)
     return {"ready": True, "next": (following, timer_for(following, now) or "timer-1m", False, 1), "state": "ready"}
 
@@ -105,7 +121,7 @@ def coordinate():
     if day > now.date() + timedelta(days=30):
         raise ValueError("Service date is too far in the future")
     probe = os.environ.get("PROBE_MODE", "true").lower() == "true"
-    result = plan(day, now, probe, int(os.environ.get("PROBE_REMAINING", "1")))
+    result = plan(day, now, probe, int(os.environ.get("PROBE_REMAINING", "1")), last_service_date())
     print("TIMER_RELEASED_AT=" + now.isoformat(timespec="seconds"))
     print("TIMER_ACTOR=" + os.environ.get("GITHUB_ACTOR", "unknown"))
     print("CYCLE_STATE=" + result["state"])

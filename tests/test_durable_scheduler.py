@@ -7,6 +7,25 @@ from scripts import durable_scheduler as scheduler
 
 
 class DurableSchedulerTests(unittest.TestCase):
+    def test_final_cycle_keeps_same_day_timers_but_never_enqueues_another_day(self):
+        last = scheduler.last_service_date()
+        self.assertEqual(last, date(2027, 1, 5))
+        before = datetime(2027, 1, 4, 11, 40, tzinfo=scheduler.BEIJING)
+        self.assertEqual(scheduler.plan(before.date(), before, last_service=last)["next"][0], last)
+        self.assertEqual(scheduler.plan(last, before, last_service=last)["next"][0], last)
+        ready = scheduler.plan(last, before + timedelta(days=1), last_service=last)
+        self.assertTrue(ready["ready"])
+        self.assertIsNone(ready["next"])
+
+    def test_expired_timer_never_recovers_beyond_last_day(self):
+        last = date(2027, 1, 5)
+        late = datetime(2027, 1, 5, 12, 1, tzinfo=scheduler.BEIJING)
+        for day, now in [(last, late), (last, late + timedelta(days=1)),
+                         (last + timedelta(days=1), late)]:
+            result = scheduler.plan(day, now, last_service=last)
+            self.assertFalse(result["ready"])
+            self.assertIsNone(result["next"])
+
     def test_long_wait_uses_server_timer_without_running_reservation(self):
         now = datetime(2026, 12, 9, 13, 30, tzinfo=scheduler.BEIJING)
         result = scheduler.plan(date(2026, 12, 10), now)
